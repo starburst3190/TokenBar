@@ -465,7 +465,13 @@
 "Limits" = "Agent 額度";
 "Chart" = "用量圖";
 "Trace" = "即時追蹤";
-"The usage chart always stays." = "用量圖一定會保留。";
+"Drag to reorder cards; the switch hides one. The usage chart always stays." = "拖曳可調整卡片順序，開關可隱藏卡片。用量圖一定會保留。";
+"(always shown)" = "（一律顯示）";
+
+/* ===== 額度卡片組裝 ===== */
+"Quota cards" = "額度卡片";
+"The all-agent view and each client's tab share one order. Each shows only the cards that apply to it." = "全部 Agent 的檢視與各客戶端分頁共用同一份順序，各自只顯示適用的卡片。";
+"No quota cards are switched on. Turn some back on in Settings › Dashboard." = "目前沒有開啟任何額度卡片。可在「設定 › 儀表板」重新開啟。";
 "No usage this day" = "這天沒有用量";
 "Most recent window" = "最近一個時間窗";
 "%@ windows ago" = "%@ 個時間窗以前";
