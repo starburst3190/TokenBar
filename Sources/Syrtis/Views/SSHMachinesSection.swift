@@ -101,14 +101,14 @@ struct SSHMachinesSection: View {
                 if machine.addressText != machine.label {
                     Text(verbatim: machine.addressText)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.secondaryAdaptive)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
                 Text(verbatim: SSHMachinesModel.statusLine(row))
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.secondaryAdaptive)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Menu {
@@ -133,7 +133,7 @@ struct SSHMachinesSection: View {
             } else if case .backoff(_, _, let reason) = row.tunnel, !reason.isEmpty {
                 Text(verbatim: reason)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.secondaryAdaptive)
                     .lineLimit(2)
             }
         }
@@ -181,7 +181,7 @@ struct SSHMachinesSection: View {
             HStack(spacing: 8) {
                 if model.working {
                     ProgressView().controlSize(.small)
-                    Text(C.working.localized).font(.caption2).foregroundStyle(.secondary)
+                    Text(C.working.localized).font(.caption2).foregroundStyle(.secondaryAdaptive)
                 }
                 Spacer()
                 Button(DevicesCopy.cancel.localized, role: .cancel) { model.cancelAdd() }
@@ -220,12 +220,12 @@ struct SSHMachinesSection: View {
                 .lineLimit(2)
             Text(C.consentSummary.localized)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.secondaryAdaptive)
                 .fixedSize(horizontal: false, vertical: true)
             if request.willTurnSharingOn { noticeText(C.turnsOn.localized) }
             baseline(request)
             if request.agent.change == .unchanged {
-                Text(agentText(.unchanged)).font(.caption2).foregroundStyle(.secondary)
+                Text(agentText(.unchanged)).font(.caption2).foregroundStyle(.secondaryAdaptive)
             } else {
                 noticeText(agentText(request.agent.change))
             }
@@ -262,7 +262,7 @@ struct SSHMachinesSection: View {
                     Text(verbatim: line.name).font(.caption2.weight(.semibold))
                     Text(verbatim: line.value)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.secondaryAdaptive)
                         .textSelection(.enabled)
                 }
             }
@@ -295,7 +295,7 @@ struct SSHMachinesSection: View {
             Text((status.scopeApproved ? C.scopeAlready : C.scopeNotYet).localized)
         }
         .font(.caption2)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.secondaryAdaptive)
     }
 
     @ViewBuilder
@@ -305,7 +305,7 @@ struct SSHMachinesSection: View {
             Text(verbatim: C.removeTitle.localized(name)).font(.headline).lineLimit(2)
             Text(C.removeMessage.localized)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.secondaryAdaptive)
                 .fixedSize(horizontal: false, vertical: true)
             Toggle(C.purge.localized, isOn: $purge)
                 .font(.caption)
