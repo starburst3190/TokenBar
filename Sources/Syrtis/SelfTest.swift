@@ -10380,6 +10380,47 @@ enum SelfTest {
                    && atStart.newOriginX == 0 && !atStart.moved,
                    "chart wheel: lands on a slot multiple, clamped to the scrollable range")
         }
+        // Inside a scaled ancestor the resting origin is aligned to pixels that
+        // are not whole or half points, so it sits a fraction of a point off the
+        // edge. The origins below were read from the usage chart's NSScrollView
+        // at rest on its trailing edge under a 1.15x and a 1.3x scale effect.
+        // Mutation: an exact comparison (slack 0) reports every one of them as
+        // off the edge, so a wheel tick toward it is consumed forever.
+        do {
+            struct RestCase { let originX: CGFloat; let maxX: CGFloat }
+            let rests = [
+                RestCase(originX: 792.9565217391314, maxX: 793),
+                RestCase(originX: 2839.84615384616, maxX: 2840),
+                RestCase(originX: 2958.6923076923144, maxX: 2958.5),
+                RestCase(originX: 793, maxX: 793),
+            ]
+            expect(rests.allSatisfy {
+                       HorizontalWheelScroll.pushesPastEdge(originX: $0.originX, delta: -1, maxX: $0.maxX)
+                           && !HorizontalWheelScroll.clampedScroll(originX: $0.originX, step: -16, maxX: $0.maxX).moved
+                   },
+                   "wheel edge: an origin resting a fraction of a point off the trailing edge yields a tick toward it")
+            expect(rests.allSatisfy {
+                       !HorizontalWheelScroll.pushesPastEdge(originX: $0.originX, delta: 1, maxX: $0.maxX)
+                           && HorizontalWheelScroll.clampedScroll(originX: $0.originX, step: 16, maxX: $0.maxX).moved
+                   },
+                   "wheel edge: the same origin still scrolls away from that edge")
+            // On a 1x display a device pixel is 1/scale points, so the origin
+            // can rest that far short: 1/1.15 here. Computed, not read from a
+            // display. Mutation: a slack of half a point consumes this tick.
+            expect(HorizontalWheelScroll.pushesPastEdge(originX: 793 - 1 / 1.15, delta: -1, maxX: 793)
+                       && !HorizontalWheelScroll.pushesPastEdge(originX: 793 - 1 / 1.15, delta: 1, maxX: 793),
+                   "wheel edge: a whole 1x device pixel short of the trailing edge still counts as on it")
+            expect(HorizontalWheelScroll.pushesPastEdge(originX: 0.31, delta: 1, maxX: 793)
+                       && !HorizontalWheelScroll.pushesPastEdge(originX: 0.31, delta: -1, maxX: 793),
+                   "wheel edge: the leading edge has the same slack")
+            // One bar short of the trailing edge is not on it: the tick moves
+            // the chart there instead of scrolling the page.
+            let oneBar: CGFloat = (352 + 3) / 30
+            expect(!HorizontalWheelScroll.pushesPastEdge(originX: 793 - oneBar, delta: -1, maxX: 793)
+                       && HorizontalWheelScroll.quantizedScroll(
+                           originX: 793 - oneBar, steps: -1, quantum: oneBar, maxX: 793).moved,
+                   "wheel edge: a bar short of the edge is still scrolled, not yielded")
+        }
         // C5 — layout/ring bounds. The hover ring reaches `hoverRingReach`
         // beyond its cell on every side; `gridLeading`/`gridTop`/
         // `contentWidth`/`contentHeight` reserve exactly that room, so a ring

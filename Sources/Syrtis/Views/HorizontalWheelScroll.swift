@@ -33,8 +33,31 @@ struct HorizontalWheelScroll: NSViewRepresentable {
     /// dashboard's *vertical* scroll on the very first wheel tick over a
     /// heatmap already parked at its right edge.
     static func clampedScroll(originX: CGFloat, step: CGFloat, maxX: CGFloat) -> (newOriginX: CGFloat, moved: Bool) {
+        if pushesPastEdge(originX: originX, delta: step, maxX: maxX) { return (originX, false) }
         let newOriginX = min(max(0, originX - step), maxX)
         return (newOriginX, newOriginX != originX)
+    }
+
+    /// How far a resting origin may sit from an edge and still count as on it.
+    ///
+    /// AppKit aligns a clip view's origin to device pixels. Inside a scaled
+    /// ancestor (a `scaleEffect` around the scroll view) those pixels are not
+    /// whole or half points, so an origin sent to `maxX` comes to rest a
+    /// fraction of a point short of it, or past it: 792.957 against a `maxX`
+    /// of 793 at 1.15x, 2958.69 against 2958.5 at 1.3x. An exact comparison
+    /// then never finds the trailing edge, and every wheel tick toward it is
+    /// consumed without moving anything, so the page under the row stops
+    /// scrolling. Those two origins were read on a 2x display, where a device
+    /// pixel is at most half a point. On a 1x display it is `1 / scale`
+    /// points, 0.87 at 1.15x, so the slack is one point: a whole device pixel
+    /// at any scale of 1 or more, and far below one wheel step.
+    static let edgeSlack: CGFloat = 1
+
+    /// Whether a wheel delta of this sign pushes against the edge the origin
+    /// already rests on. A positive delta moves toward the leading edge,
+    /// matching `clampedScroll`'s sign.
+    static func pushesPastEdge(originX: CGFloat, delta: CGFloat, maxX: CGFloat) -> Bool {
+        delta > 0 ? originX <= edgeSlack : originX >= maxX - edgeSlack
     }
 
     /// Whole steps for one wheel event in quantum mode, and the remainder to
@@ -113,9 +136,9 @@ struct HorizontalWheelScroll: NSViewRepresentable {
             guard maxX > 0 else { return false }
             if let quantum {
                 let originX = clip.bounds.origin.x
-                // Toward an edge the origin already sits on: let the event fall
+                // Toward an edge the origin already rests on: let the event fall
                 // through to the parent (vertical) scroll view, as below.
-                if (dy > 0 && originX <= 0) || (dy < 0 && originX >= maxX) {
+                if HorizontalWheelScroll.pushesPastEdge(originX: originX, delta: dy, maxX: maxX) {
                     pending = 0
                     return false
                 }
