@@ -10421,6 +10421,53 @@ enum SelfTest {
                            originX: 793 - oneBar, steps: -1, quantum: oneBar, maxX: 793).moved,
                    "wheel edge: a bar short of the edge is still scrolled, not yielded")
         }
+        // The trailing pin. The origins are the usage chart's clip view with
+        // 206 days in the popover, reopened with a legacy scroll bar
+        // preference: 1979.5 is the trailing edge while the viewport is laid
+        // out 337pt wide, 2082.5 the trailing edge at 352pt. The clip widens
+        // first, the content follows, and the origin stays behind.
+        do {
+            typealias Pin = HorizontalWheelScroll.TrailingPin
+            let half: CGFloat = (352 + 3) / 30 / 2
+            // The steps of that reopen, in the order they were logged.
+            var reopened = Pin()
+            let widened = reopened.geometryChanged(originX: 1979.5, maxX: 1979.5, tolerance: half, now: 100)
+            let grown = reopened.geometryChanged(originX: 1979.5, maxX: 2082.5, tolerance: half, now: 100.02)
+            let back = reopened.geometryChanged(originX: 2082.5, maxX: 2082.5, tolerance: half, now: 100.02)
+            // Mutation: setting the pin from the geometry alone unpins on the
+            // second step, and the chart stays 8.7 days short.
+            expect(!widened && grown && !back && reopened.pinned,
+                   "trailing pin: a row a layout change left short of its edge is put back")
+
+            // The user's wheel or swipe: a change inside the window after the
+            // event sets the pin, and a row scrolled back stays where it is,
+            // through later layout changes too.
+            var scrolled = Pin()
+            scrolled.userScrolled(now: 200)
+            let during = scrolled.geometryChanged(originX: 2082.5 - 10 * half, maxX: 2082.5, tolerance: half, now: 200.3)
+            let unpinned = !scrolled.pinned
+            let later = scrolled.geometryChanged(originX: 1930, maxX: 1994.5, tolerance: half, now: 260)
+            expect(!during && unpinned && !later && !scrolled.pinned,
+                   "trailing pin: a row the user scrolled back is left there")
+            // Back on the edge by the user's own scroll: pinned again.
+            scrolled.userScrolled(now: 300)
+            _ = scrolled.geometryChanged(originX: 2082.5, maxX: 2082.5, tolerance: half, now: 300.2)
+            expect(scrolled.pinned
+                       && scrolled.geometryChanged(originX: 1979.5, maxX: 2082.5, tolerance: half, now: 400),
+                   "trailing pin: scrolling back onto the edge restores the pin")
+
+            // Within half a slot the snap parks the row on the edge, so that
+            // much is not off it; and the window closes after `userWindow`.
+            var near = Pin()
+            let withinTolerance = near.geometryChanged(originX: 2082.5 - half, maxX: 2082.5, tolerance: half, now: 100)
+            near.userScrolled(now: 200)
+            let justInside = near.geometryChanged(originX: 2000, maxX: 2082.5, tolerance: half, now: 200 + Pin.userWindow - 0.01)
+            var expired = Pin()
+            expired.userScrolled(now: 200)
+            let justOutside = expired.geometryChanged(originX: 2000, maxX: 2082.5, tolerance: half, now: 200 + Pin.userWindow)
+            expect(!withinTolerance && !justInside && !near.pinned && justOutside && expired.pinned,
+                   "trailing pin: half a slot counts as on the edge, and the user window ends on time")
+        }
         // C5 — layout/ring bounds. The hover ring reaches `hoverRingReach`
         // beyond its cell on every side; `gridLeading`/`gridTop`/
         // `contentWidth`/`contentHeight` reserve exactly that room, so a ring

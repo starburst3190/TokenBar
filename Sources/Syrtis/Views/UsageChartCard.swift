@@ -270,7 +270,9 @@ private struct ScrollingBarChart: View {
                         // A mouse wheel only reports vertical deltas; this turns
                         // them into bar-by-bar horizontal scrolling. Inside the
                         // content so it resolves this chart's NSScrollView.
-                        .background(HorizontalWheelScroll(quantum: slot))
+                        // It also keeps the strip on the latest day when
+                        // a layout change moves it (HorizontalWheelScroll.TrailingPin).
+                        .background(HorizontalWheelScroll(quantum: slot, pinsTrailing: true))
                         .onContinuousHover { phase in
                             switch phase {
                             case let .active(point):

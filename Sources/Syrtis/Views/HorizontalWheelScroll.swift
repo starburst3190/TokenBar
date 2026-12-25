@@ -16,10 +16,64 @@ struct HorizontalWheelScroll: NSViewRepresentable {
     /// that behavior, and the chart's tooltip anchoring assumes a slot-aligned
     /// offset. Nil scrolls freely by the wheel's own distance.
     var quantum: CGFloat? = nil
+    /// Keep the row on its trailing edge until the user scrolls it away (see
+    /// `TrailingPin`). The usage chart sets it: its latest day is on that edge.
+    var pinsTrailing = false
 
     func makeNSView(context: Context) -> WheelRedirectView { WheelRedirectView() }
     func updateNSView(_ view: WheelRedirectView, context: Context) {
         view.quantum = quantum.flatMap { $0 > 0 ? $0 : nil }
+        view.pinsTrailing = pinsTrailing
+    }
+
+    /// Whether a row belongs on its trailing edge, judged from the scroll
+    /// view's own geometry and not from what SwiftUI reports.
+    ///
+    /// A layout change can move the clip origin off the edge without the user
+    /// scrolling. The case that showed it: the popover's page scroll view is
+    /// laid out with the legacy scroll bar the system prefers while a mouse is
+    /// attached, and `OverlayScrollerEnforcer` then switches it to an overlay
+    /// one. From the second time the popover opens, the usage chart takes its
+    /// trailing position at the narrow width and is widened afterwards. Its
+    /// slot width follows the viewport width, so the strip grows by 0.5pt a
+    /// slot while the clip origin stays where it was: with 206 days the chart
+    /// rested 8.7 days short of the latest one (9.85 under the popover scale
+    /// branch), and a wheel tick over it scrolled the chart instead of the
+    /// page. SwiftUI still reported the trailing offset there, so neither its
+    /// scroll reports nor a `scrollTo` could see or undo it.
+    ///
+    /// An origin alone cannot tell that from the user scrolling back, so the
+    /// pin only comes off on the user's own scroll: a geometry change within
+    /// `userWindow` of a scroll event sets the pin from where the row rests.
+    /// Any other change that finds a pinned row off the edge puts it back.
+    struct TrailingPin {
+        /// The row opens on its trailing edge.
+        var pinned = true
+        /// Uptime of the user's last scroll event that moved the row.
+        var lastUserScroll: TimeInterval?
+
+        /// How long after a scroll event its movement keeps arriving: the
+        /// snap animation that follows a release ends well inside this.
+        static let userWindow: TimeInterval = 1
+
+        static func isAtTrailing(originX: CGFloat, maxX: CGFloat, tolerance: CGFloat) -> Bool {
+            maxX - originX <= tolerance
+        }
+
+        mutating func userScrolled(now: TimeInterval) { lastUserScroll = now }
+
+        /// Takes the geometry after a change. Returns true when the row must
+        /// be put back on its trailing edge.
+        mutating func geometryChanged(
+            originX: CGFloat, maxX: CGFloat, tolerance: CGFloat, now: TimeInterval
+        ) -> Bool {
+            let atTrailing = Self.isAtTrailing(originX: originX, maxX: maxX, tolerance: tolerance)
+            if let last = lastUserScroll, now - last < Self.userWindow {
+                pinned = atTrailing
+                return false
+            }
+            return pinned && !atTrailing
+        }
     }
 
     /// The clamped horizontal origin after stepping by `step`, and whether it
@@ -95,11 +149,18 @@ struct HorizontalWheelScroll: NSViewRepresentable {
     final class WheelRedirectView: NSView {
         private var monitor: Any?
         var quantum: CGFloat?
+        var pinsTrailing = false {
+            didSet { if pinsTrailing != oldValue { updatePinObservers() } }
+        }
         /// Smooth-scroll distance not yet worth a whole quantum.
         private var pending: CGFloat = 0
+        private var pin = TrailingPin()
+        private var pinObservers: [NSObjectProtocol] = []
+        private var pinCheckScheduled = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            updatePinObservers()
             if window == nil {
                 removeMonitor()
             } else if monitor == nil {
@@ -121,10 +182,16 @@ struct HorizontalWheelScroll: NSViewRepresentable {
             // to phase-less mouse wheels so trackpad swipes keep full native
             // behavior. (hasPreciseScrollingDeltas can't tell them apart: a
             // high-res mouse reports precise deltas for smooth scrolling too.)
-            guard event.phase.isEmpty, event.momentumPhase.isEmpty else { return false }
+            guard event.phase.isEmpty, event.momentumPhase.isEmpty else {
+                noteNativeScroll(event, in: scroll)
+                return false
+            }
             // The vertical wheel reports a clean vertical-only delta; the
             // horizontal thumb wheel (deltaX != 0) is left to scroll natively.
-            guard event.scrollingDeltaX == 0 else { return false }
+            guard event.scrollingDeltaX == 0 else {
+                noteNativeScroll(event, in: scroll)
+                return false
+            }
             let dy = event.scrollingDeltaY
             guard dy != 0 else { return false }
             // Only redirect while the pointer is over this row's scroll view.
@@ -142,6 +209,7 @@ struct HorizontalWheelScroll: NSViewRepresentable {
                     pending = 0
                     return false
                 }
+                pin.userScrolled(now: ProcessInfo.processInfo.systemUptime)
                 let (steps, carry) = HorizontalWheelScroll.quantumSteps(
                     pending: pending, delta: dy,
                     precise: event.hasPreciseScrollingDeltas, quantum: quantum)
@@ -167,11 +235,84 @@ struct HorizontalWheelScroll: NSViewRepresentable {
             // Already at this edge — let the event fall through to the parent
             // (vertical) scroll view instead of silently eating it.
             guard moved else { return false }
+            pin.userScrolled(now: ProcessInfo.processInfo.systemUptime)
             var origin = clip.bounds.origin
             origin.x = newOriginX
             clip.setBoundsOrigin(origin)
             scroll.reflectScrolledClipView(clip)
             return true
+        }
+
+        /// A sideways swipe or thumb wheel over the row, which the scroll view
+        /// handles itself: noted so the pin knows the user moved the row.
+        private func noteNativeScroll(_ event: NSEvent, in scroll: NSScrollView) {
+            guard pinsTrailing, event.scrollingDeltaX != 0,
+                scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil))
+            else { return }
+            pin.userScrolled(now: ProcessInfo.processInfo.systemUptime)
+        }
+
+        /// Watches what can move the row without the user: the clip view's
+        /// frame (viewport width) and bounds (origin), and the document view's
+        /// frame (content width). Dropped when the row leaves its window.
+        private func updatePinObservers() {
+            pinObservers.forEach { NotificationCenter.default.removeObserver($0) }
+            pinObservers = []
+            guard pinsTrailing, window != nil, let scroll = enclosingScrollView else { return }
+            let clip = scroll.contentView
+            clip.postsFrameChangedNotifications = true
+            clip.postsBoundsChangedNotifications = true
+            var watched: [(NSNotification.Name, NSView)] = [
+                (NSView.frameDidChangeNotification, clip),
+                (NSView.boundsDidChangeNotification, clip),
+            ]
+            if let document = scroll.documentView {
+                document.postsFrameChangedNotifications = true
+                watched.append((NSView.frameDidChangeNotification, document))
+            }
+            for (name, view) in watched {
+                pinObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: view, queue: .main
+                ) { [weak self] _ in
+                    // Now, so a popover that is opening never shows the row off
+                    // its edge, and once more after the layout pass, because
+                    // the frames and the origin change in separate steps.
+                    MainActor.assumeIsolated {
+                        self?.checkPin()
+                        self?.schedulePinCheck()
+                    }
+                })
+            }
+            schedulePinCheck()
+        }
+
+        /// One more check on the next main-queue turn, coalesced.
+        private func schedulePinCheck() {
+            guard !pinCheckScheduled else { return }
+            pinCheckScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.pinCheckScheduled = false
+                    self?.checkPin()
+                }
+            }
+        }
+
+        private func checkPin() {
+            guard pinsTrailing, let scroll = enclosingScrollView else { return }
+            let clip = scroll.contentView
+            let maxX = max(0, (scroll.documentView?.frame.width ?? 0) - clip.bounds.width)
+            guard maxX > 0 else { return }
+            // Half a slot: nearer the edge than that, the snap parks it there.
+            let tolerance = quantum.map { $0 / 2 } ?? HorizontalWheelScroll.edgeSlack
+            guard pin.geometryChanged(
+                originX: clip.bounds.origin.x, maxX: maxX, tolerance: tolerance,
+                now: ProcessInfo.processInfo.systemUptime)
+            else { return }
+            var origin = clip.bounds.origin
+            origin.x = maxX
+            clip.setBoundsOrigin(origin)
+            scroll.reflectScrolledClipView(clip)
         }
 
         private func removeMonitor() {
