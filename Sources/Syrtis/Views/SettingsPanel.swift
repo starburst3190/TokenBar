@@ -90,6 +90,9 @@ struct SettingsPanel: View {
     @AppStorage("tokenbar.limits.enabled") private var limitsEnabled = true
     @AppStorage("tokenbar.views.hidden") private var hiddenViewsRaw = ""
     @AppStorage(OverviewCard.hiddenKey) private var overviewHiddenRaw = ""
+    @AppStorage(OverviewCard.orderKey) private var overviewOrderRaw = ""
+    @AppStorage(QuotaCard.hiddenKey) private var quotaHiddenRaw = ""
+    @AppStorage(QuotaCard.orderKey) private var quotaOrderRaw = ""
     @AppStorage("tokenbar.limits.asUsed") private var limitsAsUsed = false
     @AppStorage("tokenbar.limits.paceMode") private var paceModeRaw = PaceMode.historical.rawValue
     @AppStorage("tokenbar.limits.layout") private var layoutRaw = LimitsLayout.full.rawValue
@@ -583,32 +586,27 @@ struct SettingsPanel: View {
         }
 
         section("Overview cards") {
-            let hiddenCards = ClientRegistry.parseIdSet(overviewHiddenRaw)
-            VStack(spacing: 1) {
-                ForEach(OverviewCard.toggleable, id: \.self) { card in
-                    HStack {
-                        Text(card.label.localized)
-                            .font(.caption)
-                        Spacer()
-                        Toggle(card.label.localized, isOn: Binding(
-                            get: { !hiddenCards.contains(card.rawValue) },
-                            set: { show in
-                                var hidden = hiddenCards
-                                if show { hidden.remove(card.rawValue) }
-                                else { hidden.insert(card.rawValue) }
-                                overviewHiddenRaw = hidden.sorted().joined(separator: ",")
-                            }
-                        ))
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                        .labelsHidden()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                }
-            }
-            .glassCard(cornerRadius: 8)
-            hint("The usage chart always stays.")
+            ReorderableCardList(
+                items: OverviewCard.ordered(orderRaw: overviewOrderRaw).map {
+                    ReorderableCardList.Item(
+                        id: $0.rawValue, label: $0.label,
+                        canHide: OverviewCard.toggleable.contains($0))
+                },
+                orderRaw: $overviewOrderRaw,
+                hiddenRaw: $overviewHiddenRaw,
+                dragSpace: "overview-cards-order")
+            hint("Drag to reorder cards; the switch hides one. The usage chart always stays.")
+        }
+
+        section("Quota cards") {
+            ReorderableCardList(
+                items: QuotaCard.ordered(orderRaw: quotaOrderRaw).map {
+                    ReorderableCardList.Item(id: $0.rawValue, label: $0.label)
+                },
+                orderRaw: $quotaOrderRaw,
+                hiddenRaw: $quotaHiddenRaw,
+                dragSpace: "quota-cards-order")
+            hint("The all-agent view and each client's tab share one order. Each shows only the cards that apply to it.")
         }
 
         section("View tabs") {
