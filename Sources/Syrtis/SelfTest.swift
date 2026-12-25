@@ -4302,7 +4302,8 @@ enum SelfTest {
             "a raw grok-4.6-build finds the model report's grok-4.6 shade, not the fallback")
         let groupingBars = DayBars.build(
             payload: groupingPayload, clientIds: ["grok"], stackBy: .model,
-            colors: groupingColors, rangeEnd: "2024-12-31", endFallback: "2024-12-31")
+            colors: groupingColors, rangeStart: "2024-12-31", rangeEnd: "2024-12-31",
+            endFallback: "2024-12-31")
         let groupingSegments = groupingBars.last?.segments ?? []
         expect(
             groupingSegments.map(\.key) == ["grok-4.6", "grok-code-fast-1"]
@@ -9325,15 +9326,70 @@ enum SelfTest {
 
         let chartPayload = activityPayload(end: "2026-07-05", days: [activityDay("vis", "2026-07-03"), activityDay("hid", "2026-07-05")])
         let chartColors = ModelColorMap(report: nil)
-        struct DayBarCase { let name: String; let payload: UsagePayload; let rangeEnd: String; let fallback: String; let last: String; let hasTokens: Bool }
-        for c in [
-            DayBarCase(name: "hidden later activity does not push selected usage out of the window", payload: chartPayload, rangeEnd: "2026-07-05", fallback: "2026-07-09", last: "2026-07-03", hasTokens: true),
-            DayBarCase(name: "a later message-only day does not shift the token/cost window", payload: messageTail, rangeEnd: "2026-07-31", fallback: "2026-07-31", last: "2026-07-01", hasTokens: true),
-            DayBarCase(name: "empty series uses endFallback when rangeEnd is empty", payload: activityPayload(end: "2026-07-09", days: []), rangeEnd: "", fallback: "2026-07-09", last: "2026-07-09", hasTokens: false),
-        ] {
-            let bars = DayBars.build(payload: c.payload, clientIds: ["vis"], stackBy: .agent, colors: chartColors, rangeEnd: c.rangeEnd, endFallback: c.fallback)
-            expect(bars.count == DayBars.window && bars.last?.date == c.last && ((bars.last?.totalTokens ?? 0) > 0) == c.hasTokens, c.name)
+        // DayBars spans the whole recorded range so the chart can scroll back
+        // to the first day, padding to a full viewport for short history. The
+        // window still anchors on the selected series' activity, so hidden or
+        // message-only later days cannot push visible usage out of view.
+        let longPayload = activityPayload(end: "2026-07-05", days: [
+            activityDay("vis", "2026-05-07"), activityDay("vis", "2026-07-05")])
+        let emptyPayload = activityPayload(end: "2026-07-09", days: [])
+        struct DayBarCase {
+            let name: String
+            let payload: UsagePayload
+            let rangeStart: String
+            let rangeEnd: String
+            let fallback: String
+            let count: Int?
+            let first: String?
+            let last: String
+            let hasTokens: Bool
         }
+        for c in [
+            DayBarCase(name: "hidden later activity does not push selected usage out of the window",
+                payload: chartPayload, rangeStart: "2026-07-05", rangeEnd: "2026-07-05",
+                fallback: "2026-07-09", count: DayBars.window, first: nil,
+                last: "2026-07-03", hasTokens: true),
+            DayBarCase(name: "a later message-only day does not shift the token/cost window",
+                payload: messageTail, rangeStart: "2026-07-01", rangeEnd: "2026-07-31",
+                fallback: "2026-07-31", count: nil, first: nil,
+                last: "2026-07-01", hasTokens: true),
+            DayBarCase(name: "long history yields a full-range series from rangeStart to rangeEnd",
+                payload: longPayload, rangeStart: "2026-05-07", rangeEnd: "2026-07-05",
+                fallback: "2026-07-09", count: 60, first: "2026-05-07",
+                last: "2026-07-05", hasTokens: true),
+            DayBarCase(name: "short history pads to exactly one window ending at rangeEnd",
+                payload: chartPayload, rangeStart: "2026-07-03", rangeEnd: "2026-07-03",
+                fallback: "2026-07-09", count: DayBars.window, first: "2026-06-04",
+                last: "2026-07-03", hasTokens: true),
+            DayBarCase(name: "empty rangeStart falls back to a trailing window",
+                payload: chartPayload, rangeStart: "", rangeEnd: "2026-07-03",
+                fallback: "2026-07-09", count: DayBars.window, first: "2026-06-04",
+                last: "2026-07-03", hasTokens: true),
+            DayBarCase(name: "unparseable rangeStart falls back to a trailing window",
+                payload: chartPayload, rangeStart: "not-a-date", rangeEnd: "2026-07-03",
+                fallback: "2026-07-09", count: DayBars.window, first: nil,
+                last: "2026-07-03", hasTokens: true),
+            DayBarCase(name: "empty series uses endFallback when rangeEnd is empty",
+                payload: emptyPayload, rangeStart: "", rangeEnd: "",
+                fallback: "2026-07-09", count: DayBars.window, first: nil,
+                last: "2026-07-09", hasTokens: false),
+        ] {
+            let bars = DayBars.build(
+                payload: c.payload, clientIds: ["vis"], stackBy: .agent, colors: chartColors,
+                rangeStart: c.rangeStart, rangeEnd: c.rangeEnd, endFallback: c.fallback)
+            expect(
+                (c.count.map { bars.count == $0 } ?? true)
+                    && (c.first.map { bars.first?.date == $0 } ?? true)
+                    && bars.last?.date == c.last
+                    && ((bars.last?.totalTokens ?? 0) > 0) == c.hasTokens,
+                c.name)
+        }
+        // The long series carries activity at both ends, not just the tail.
+        let longBars = DayBars.build(
+            payload: longPayload, clientIds: ["vis"], stackBy: .agent, colors: chartColors,
+            rangeStart: "2026-05-07", rangeEnd: "2026-07-05", endFallback: "2026-07-09")
+        expect((longBars.first?.totalTokens ?? 0) > 0 && (longBars.last?.totalTokens ?? 0) > 0,
+            "both endpoints of the long series carry their activity")
 
         // MARK: - UI batch 1 (audit 2026-12-22)
         do {
@@ -9347,7 +9403,7 @@ enum SelfTest {
             let tooltipBar = DayBars.build(
                 payload: activityPayload(end: "2026-07-01", days: [tooltipDay]),
                 clientIds: (1...8).map { "c\($0)" }, stackBy: .agent, colors: chartColors,
-                rangeEnd: "2026-07-01", endFallback: "2026-07-01").last!
+                rangeStart: "2026-07-01", rangeEnd: "2026-07-01", endFallback: "2026-07-01").last!
             let byCost = DayBars.tooltipRows(bar: tooltipBar, metric: .cost, limit: 6)
             let byTokens = DayBars.tooltipRows(bar: tooltipBar, metric: .tokens, limit: 6)
             expect(byCost.shown.map(\.key) == ["c1", "c2", "c3", "c4", "c5", "c6"] && byCost.hidden == 2,
@@ -9387,6 +9443,8 @@ enum SelfTest {
                    "UI-04 a narrower card shrinks the slots instead of clipping them")
         }
 
+        // `PopoverTooltipPlacement` still places the cards that have not moved
+        // to the shared TooltipHost layer (window/quota/models/trend panels).
         let viewport = CGRect(x: 100, y: 200, width: 400, height: 300)
         let chartFrame = CGRect(x: 120, y: 250, width: 360, height: 150)
         let tip = CGSize(width: 210, height: 120)
@@ -10293,6 +10351,122 @@ enum SelfTest {
         ] {
             let r = HorizontalWheelScroll.clampedScroll(originX: c.originX, step: c.step, maxX: 500)
             expect(r.newOriginX == c.newX && r.moved == c.moved, "wheel edge: \(c.name)")
+        }
+        // Usage chart: a mouse wheel scrolls it bar by bar (quantum = one slot)
+        // and always lands on a slot multiple, which its tooltip anchoring
+        // assumes. Mutation: dropping the realignment in `quantizedScroll`
+        // fails the misaligned case; carrying the remainder across a reversal
+        // fails the reversal case.
+        do {
+            let q: CGFloat = 10
+            let coarse = HorizontalWheelScroll.quantumSteps(pending: 0, delta: 1, precise: false, quantum: q)
+            let coarseFast = HorizontalWheelScroll.quantumSteps(pending: 0, delta: -2.4, precise: false, quantum: q)
+            expect(coarse.steps == 1 && coarse.pending == 0 && coarseFast.steps == -3,
+                   "chart wheel: a line wheel notch is one bar, an accelerated one several")
+            let small = HorizontalWheelScroll.quantumSteps(pending: 0, delta: 4, precise: true, quantum: q)
+            let more = HorizontalWheelScroll.quantumSteps(pending: small.pending, delta: 7, precise: true, quantum: q)
+            expect(small.steps == 0 && small.pending == 4 && more.steps == 1 && more.pending == 1,
+                   "chart wheel: smooth deltas add up to a whole bar and carry the rest")
+            let reversed = HorizontalWheelScroll.quantumSteps(pending: 8, delta: -10, precise: true, quantum: q)
+            expect(reversed.steps == -1 && reversed.pending == 0,
+                   "chart wheel: a reversal drops the carried remainder")
+            let aligned = HorizontalWheelScroll.quantizedScroll(originX: 50, steps: 1, quantum: q, maxX: 100)
+            let misaligned = HorizontalWheelScroll.quantizedScroll(originX: 52, steps: -2, quantum: q, maxX: 100)
+            let pastEnd = HorizontalWheelScroll.quantizedScroll(originX: 90, steps: -3, quantum: q, maxX: 100)
+            let atStart = HorizontalWheelScroll.quantizedScroll(originX: 0, steps: 1, quantum: q, maxX: 100)
+            expect(aligned.newOriginX == 40 && aligned.moved
+                   && misaligned.newOriginX == 70
+                   && pastEnd.newOriginX == 100 && pastEnd.moved
+                   && atStart.newOriginX == 0 && !atStart.moved,
+                   "chart wheel: lands on a slot multiple, clamped to the scrollable range")
+        }
+        // Inside a scaled ancestor the resting origin is aligned to pixels that
+        // are not whole or half points, so it sits a fraction of a point off the
+        // edge. The origins below were read from the usage chart's NSScrollView
+        // at rest on its trailing edge under a 1.15x and a 1.3x scale effect.
+        // Mutation: an exact comparison (slack 0) reports every one of them as
+        // off the edge, so a wheel tick toward it is consumed forever.
+        do {
+            struct RestCase { let originX: CGFloat; let maxX: CGFloat }
+            let rests = [
+                RestCase(originX: 792.9565217391314, maxX: 793),
+                RestCase(originX: 2839.84615384616, maxX: 2840),
+                RestCase(originX: 2958.6923076923144, maxX: 2958.5),
+                RestCase(originX: 793, maxX: 793),
+            ]
+            expect(rests.allSatisfy {
+                       HorizontalWheelScroll.pushesPastEdge(originX: $0.originX, delta: -1, maxX: $0.maxX)
+                           && !HorizontalWheelScroll.clampedScroll(originX: $0.originX, step: -16, maxX: $0.maxX).moved
+                   },
+                   "wheel edge: an origin resting a fraction of a point off the trailing edge yields a tick toward it")
+            expect(rests.allSatisfy {
+                       !HorizontalWheelScroll.pushesPastEdge(originX: $0.originX, delta: 1, maxX: $0.maxX)
+                           && HorizontalWheelScroll.clampedScroll(originX: $0.originX, step: 16, maxX: $0.maxX).moved
+                   },
+                   "wheel edge: the same origin still scrolls away from that edge")
+            // On a 1x display a device pixel is 1/scale points, so the origin
+            // can rest that far short: 1/1.15 here. Computed, not read from a
+            // display. Mutation: a slack of half a point consumes this tick.
+            expect(HorizontalWheelScroll.pushesPastEdge(originX: 793 - 1 / 1.15, delta: -1, maxX: 793)
+                       && !HorizontalWheelScroll.pushesPastEdge(originX: 793 - 1 / 1.15, delta: 1, maxX: 793),
+                   "wheel edge: a whole 1x device pixel short of the trailing edge still counts as on it")
+            expect(HorizontalWheelScroll.pushesPastEdge(originX: 0.31, delta: 1, maxX: 793)
+                       && !HorizontalWheelScroll.pushesPastEdge(originX: 0.31, delta: -1, maxX: 793),
+                   "wheel edge: the leading edge has the same slack")
+            // One bar short of the trailing edge is not on it: the tick moves
+            // the chart there instead of scrolling the page.
+            let oneBar: CGFloat = (352 + 3) / 30
+            expect(!HorizontalWheelScroll.pushesPastEdge(originX: 793 - oneBar, delta: -1, maxX: 793)
+                       && HorizontalWheelScroll.quantizedScroll(
+                           originX: 793 - oneBar, steps: -1, quantum: oneBar, maxX: 793).moved,
+                   "wheel edge: a bar short of the edge is still scrolled, not yielded")
+        }
+        // The trailing pin. The origins are the usage chart's clip view with
+        // 206 days in the popover, reopened with a legacy scroll bar
+        // preference: 1979.5 is the trailing edge while the viewport is laid
+        // out 337pt wide, 2082.5 the trailing edge at 352pt. The clip widens
+        // first, the content follows, and the origin stays behind.
+        do {
+            typealias Pin = HorizontalWheelScroll.TrailingPin
+            let half: CGFloat = (352 + 3) / 30 / 2
+            // The steps of that reopen, in the order they were logged.
+            var reopened = Pin()
+            let widened = reopened.geometryChanged(originX: 1979.5, maxX: 1979.5, tolerance: half, now: 100)
+            let grown = reopened.geometryChanged(originX: 1979.5, maxX: 2082.5, tolerance: half, now: 100.02)
+            let back = reopened.geometryChanged(originX: 2082.5, maxX: 2082.5, tolerance: half, now: 100.02)
+            // Mutation: setting the pin from the geometry alone unpins on the
+            // second step, and the chart stays 8.7 days short.
+            expect(!widened && grown && !back && reopened.pinned,
+                   "trailing pin: a row a layout change left short of its edge is put back")
+
+            // The user's wheel or swipe: a change inside the window after the
+            // event sets the pin, and a row scrolled back stays where it is,
+            // through later layout changes too.
+            var scrolled = Pin()
+            scrolled.userScrolled(now: 200)
+            let during = scrolled.geometryChanged(originX: 2082.5 - 10 * half, maxX: 2082.5, tolerance: half, now: 200.3)
+            let unpinned = !scrolled.pinned
+            let later = scrolled.geometryChanged(originX: 1930, maxX: 1994.5, tolerance: half, now: 260)
+            expect(!during && unpinned && !later && !scrolled.pinned,
+                   "trailing pin: a row the user scrolled back is left there")
+            // Back on the edge by the user's own scroll: pinned again.
+            scrolled.userScrolled(now: 300)
+            _ = scrolled.geometryChanged(originX: 2082.5, maxX: 2082.5, tolerance: half, now: 300.2)
+            expect(scrolled.pinned
+                       && scrolled.geometryChanged(originX: 1979.5, maxX: 2082.5, tolerance: half, now: 400),
+                   "trailing pin: scrolling back onto the edge restores the pin")
+
+            // Within half a slot the snap parks the row on the edge, so that
+            // much is not off it; and the window closes after `userWindow`.
+            var near = Pin()
+            let withinTolerance = near.geometryChanged(originX: 2082.5 - half, maxX: 2082.5, tolerance: half, now: 100)
+            near.userScrolled(now: 200)
+            let justInside = near.geometryChanged(originX: 2000, maxX: 2082.5, tolerance: half, now: 200 + Pin.userWindow - 0.01)
+            var expired = Pin()
+            expired.userScrolled(now: 200)
+            let justOutside = expired.geometryChanged(originX: 2000, maxX: 2082.5, tolerance: half, now: 200 + Pin.userWindow)
+            expect(!withinTolerance && !justInside && !near.pinned && justOutside && expired.pinned,
+                   "trailing pin: half a slot counts as on the edge, and the user window ends on time")
         }
         // C5 — layout/ring bounds. The hover ring reaches `hoverRingReach`
         // beyond its cell on every side; `gridLeading`/`gridTop`/
