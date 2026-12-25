@@ -199,12 +199,12 @@ struct UsageChartCard: View {
                         Text(item.label).lineLimit(1)
                     }
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.secondaryAdaptive)
                 }
                 if hidden > 0 {
                     Text("+\(hidden)")
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.tertiaryAdaptive)
                 }
             }
         }
@@ -425,7 +425,7 @@ private struct ScrollingBarChart: View {
     private func axisLabel(_ date: String?) -> some View {
         Text(date.map(Format.monthDay) ?? "")
             .font(.caption2)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.tertiaryAdaptive)
     }
 
     private func barTotal(_ bar: DayBar) -> Double {
@@ -454,21 +454,21 @@ private struct ScrollingBarChart: View {
                 Text(Format.money(tokens: bar.totalTokens, cost: bar.totalCost))
             }
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.secondaryAdaptive)
             ForEach(rows.shown, id: \.key) { segment in
                 HStack(spacing: 4) {
                     Circle().fill(Color(hex: segment.color)).frame(width: 5, height: 5)
                     Text(segment.label).lineLimit(1)
                     Spacer()
                     Text("\(Format.compactTokens(segment.tokens)) · \(Format.money(tokens: segment.tokens, cost: segment.cost))")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.secondaryAdaptive)
                 }
                 .font(.caption2)
             }
             if rows.hidden > 0 {
                 Text("+\(rows.hidden)")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.tertiaryAdaptive)
             }
         }
         .padding(8)
